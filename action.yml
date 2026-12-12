@@ -1,5 +1,5 @@
 name: 'HailBytes MCP Security Scan'
-description: 'Scan MCP server configs for missing auth, plaintext transport, prompt-injection surface and unsafe defaults. Fails on severity, writes SARIF.'
+description: 'Scan MCP server configs for missing auth, plaintext transport, tool prompt injection and unsafe defaults. Writes SARIF.'
 author: 'HailBytes'
 
 branding:
