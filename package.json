@@ -1,0 +1,10 @@
+{
+  "name": "mcp-security-scan-action",
+  "private": true,
+  "type": "module",
+  "description": "GitHub Action: scan MCP server configs for security issues, fail on severity, write SARIF.",
+  "scripts": {
+    "test": "node --test test/gate.test.js"
+  },
+  "license": "MIT"
+}

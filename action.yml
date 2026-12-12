@@ -1,0 +1,43 @@
+name: 'HailBytes MCP Security Scan'
+description: 'Scan MCP server configs for missing auth, plaintext transport, prompt-injection surface and unsafe defaults. Fails on severity, writes SARIF.'
+author: 'HailBytes'
+
+branding:
+  icon: 'shield'
+  color: 'purple'
+
+inputs:
+  config:
+    description: |
+      Paths to MCP server config files (.json, .yaml or .yml), one per line or
+      comma-separated. These are a server's own settings (transport, auth,
+      CORS, rate limit, tools), not a client's "mcpServers" list. Required.
+    required: true
+  fail-on:
+    description: |
+      Lowest finding severity that fails the job: low, medium, high or
+      critical. Use "never" to report without failing. Default high.
+    required: false
+    default: 'high'
+  sarif-output:
+    description: 'Where to write the combined SARIF report. Set to an empty string to skip.'
+    required: false
+    default: 'mcp-security-scan.sarif'
+
+outputs:
+  findings:
+    description: 'Total findings across all configs, excluding info notes.'
+  critical:
+    description: 'Number of critical findings.'
+  high:
+    description: 'Number of high findings.'
+  max-score:
+    description: 'Highest risk score (0 safest to 100) across the configs.'
+  sarif-path:
+    description: 'Path of the SARIF file, empty when sarif-output is empty.'
+  results:
+    description: 'JSON array of {config, score, passed, findings[{severity, ruleId, title}]}.'
+
+runs:
+  using: 'node24'
+  main: 'src/main.js'
