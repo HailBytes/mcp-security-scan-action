@@ -1,24 +1,78 @@
 import { RuleId, Severity } from '../types.js';
 const DANGEROUS_PERMISSIONS = ['filesystem:write', 'network:*', 'shell:exec'];
+/**
+ * Classify a single CORS origin entry as insecure, returning a short reason, or
+ * `null` when it is a specific, safe origin. Covers the three permissive
+ * patterns that defeat the same-origin policy:
+ *  - the bare `*` wildcard (any origin),
+ *  - the literal `null` origin (reachable from sandboxed iframes, `data:`/`file:`
+ *    documents, and some redirects — a well-known CORS allow-list bypass), and
+ *  - wildcard-subdomain patterns like `https://*.example.com`, which trust every
+ *    current and future subdomain, including any that becomes attacker-controlled.
+ */
+function classifyInsecureOrigin(origin) {
+    const value = origin.trim();
+    if (value === '*')
+        return 'any origin ("*")';
+    // `null` is the string an allow-list would need to contain to match the
+    // browser-sent `Origin: null`; comparison is case-insensitive.
+    if (value.toLowerCase() === 'null')
+        return 'the "null" origin';
+    // A `*` anywhere else means a wildcard subdomain/host pattern.
+    if (value.includes('*'))
+        return `wildcard host pattern "${value}"`;
+    return null;
+}
+/**
+ * Normalize a permission grant for comparison. Permission strings are
+ * identifiers, so surrounding whitespace and case are not meaningful — and must
+ * not let a dangerous grant slip past the gate (e.g. `SHELL:EXEC`).
+ */
+function normalizePermission(p) {
+    return p.trim().toLowerCase();
+}
+/**
+ * True when a granted permission covers a dangerous one — either an exact match
+ * or a broader wildcard that subsumes it. A global `*` grants everything; a
+ * category wildcard like `shell:*` grants every action in that category, so it
+ * covers `shell:exec`. Comparisons are case-insensitive.
+ */
+function permissionCovers(granted, dangerous) {
+    const g = normalizePermission(granted);
+    const d = normalizePermission(dangerous);
+    if (g === '*' || g === d)
+        return true;
+    const colon = d.indexOf(':');
+    if (colon !== -1 && g === `${d.slice(0, colon)}:*`)
+        return true;
+    return false;
+}
 export const configRules = [
     {
         id: RuleId.WILDCARD_CORS,
         severity: Severity.MEDIUM,
-        title: 'Wildcard CORS Origin Configured',
+        title: 'Insecure CORS Origin Configured',
         check(config) {
             const origins = config.cors?.origins ?? [];
-            if (origins.includes('*')) {
+            const insecure = origins
+                .filter((o) => typeof o === 'string')
+                .map((o) => ({ origin: o, reason: classifyInsecureOrigin(o) }))
+                .filter((entry) => entry.reason !== null);
+            if (insecure.length > 0) {
+                const reasons = insecure.map((e) => e.reason).join(', ');
                 return [
                     {
                         ruleId: RuleId.WILDCARD_CORS,
                         severity: Severity.MEDIUM,
-                        title: 'Wildcard CORS Origin Configured',
-                        description: 'The CORS configuration allows requests from any origin ("*"). ' +
-                            'This can expose MCP endpoints to cross-site request forgery (CSRF) attacks ' +
-                            'and allows any web page to interact with the server.',
-                        evidence: 'cors.origins: ["*"]',
-                        remediation: 'Replace the wildcard origin with a specific allow-list of trusted origins ' +
-                            '(e.g., "https://your-app.example.com").',
+                        title: 'Insecure CORS Origin Configured',
+                        description: `The CORS configuration allows overly permissive origins (${reasons}). ` +
+                            'Origins that match any host — the "*" wildcard, the "null" origin, or a ' +
+                            'wildcard-subdomain pattern — let untrusted web pages interact with the MCP ' +
+                            'server and can expose endpoints to cross-site request forgery (CSRF).',
+                        evidence: `cors.origins: ${JSON.stringify(insecure.map((e) => e.origin))}`,
+                        remediation: 'Replace permissive origins with a specific allow-list of trusted, fully-qualified ' +
+                            'origins (e.g., "https://your-app.example.com"). Do not allow "*", "null", or ' +
+                            'wildcard-subdomain patterns.',
                         docsUrl: 'https://hailbytes.com/mcp/docs/rules/WILDCARD_CORS',
                     },
                 ];
@@ -59,7 +113,9 @@ export const configRules = [
             for (const tool of config.tools ?? []) {
                 if (!tool.permissions || tool.permissions.length === 0)
                     continue;
-                const matched = tool.permissions.filter((p) => DANGEROUS_PERMISSIONS.includes(p));
+                // Report the granted permissions (original spelling) that cover a
+                // dangerous one, so wildcards like `*` or `shell:*` surface in evidence.
+                const matched = tool.permissions.filter((p) => DANGEROUS_PERMISSIONS.some((d) => permissionCovers(p, d)));
                 if (matched.length > 0) {
                     findings.push({
                         ruleId: RuleId.OVERPRIVILEGED_TOOL,

@@ -6,8 +6,11 @@ prompt-injection text in tool descriptions, over-privileged tools, wildcard
 CORS, exposed secrets and debug settings left on. It fails the job at the
 severity you choose and writes SARIF for GitHub Code Scanning.
 
-- **13 rules** in four groups: authentication, transport and config,
-  tool injection, and runtime exposure.
+- **27 rules** covering authentication, transport and config, tool
+  injection and hidden instructions, runtime exposure, and the servers a
+  client config launches (unpinned packages, secrets in env, privileged
+  containers, and agents that combine untrusted input, private data and a
+  way to send it out).
 - **Alerts in the PR.** Each finding is annotated on the config file, and
   the SARIF output puts it in the Security tab with a severity and the line
   it relates to.
@@ -58,10 +61,10 @@ The config is the **MCP server's own** settings file, in JSON or YAML:
 }
 ```
 
-A client file that only lists servers (a `mcpServers` map, as in
-`claude_desktop_config.json` or `.mcp.json`) has none of these fields. The
-scan then reports missing authentication and rate limiting, and nothing
-more specific.
+Client files that list servers (a `mcpServers`, `servers` or
+`context_servers` map, as in `claude_desktop_config.json`, `.mcp.json`
+or VS Code settings) are scanned too: each server entry is checked on its
+own, its findings name the server, and annotations point at that entry.
 
 | Rule | Severity | Catches |
 |---|---|---|
@@ -75,6 +78,17 @@ more specific.
 | `WILDCARD_CORS` | medium | `*` in allowed origins |
 | `MISSING_RATE_LIMIT` | medium | No rate limit on tool calls |
 | `VERBOSE_ERRORS` / `DEBUG_MODE_ENABLED` | low | Stack traces and debug output in production |
+| `CREDENTIALS_IN_URL` / `PLACEHOLDER_CREDENTIAL` | high | Credentials in a URL; default or placeholder secrets |
+| `HIDDEN_TOOL_METADATA` / `HB-MCP-HIDDEN-TEXT` | high | Invisible Unicode, HTML comments, hidden tags or base64 in tool metadata |
+| `HB-MCP-TOOL-SHADOWING` | medium | A tool description that tries to steer other tools |
+| `HB-MCP-MANIFEST-CHANGED` | high | Tool list differs from a pinned baseline hash |
+| `HB-MCP-UNPINNED-PACKAGE` | medium | `npx`/`uvx` servers without a pinned version |
+| `HB-MCP-ENV-SECRET` | high | Literal secrets in a server's `env` (shown masked) |
+| `HB-MCP-INSECURE-URL` | high | Remote servers over plain `http://` |
+| `HB-MCP-DOCKER-PRIVILEGED` | high | `--privileged`, host network or a mounted Docker socket |
+| `HB-MCP-SHELL-WRAPPER` / `HB-MCP-DANGEROUS-FLAG` | medium | Servers launched through a shell, or with flags that disable safety checks |
+| `HB-MCP-BROAD-FS-ROOT` | high | Filesystem servers rooted at `/`, a drive root or the home directory |
+| `HB-MCP-LETHAL-TRIFECTA` | high | Untrusted input, private data and an outbound channel in one agent |
 
 The [scanner README](https://github.com/HailBytes/mcp-security-scanner#readme)
 has the full rule reference.

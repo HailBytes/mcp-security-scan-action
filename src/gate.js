@@ -59,10 +59,42 @@ const RULE_KEYS = {
   UNSAFE_TOOL_OUTPUT_PATH: ['outputPath', 'tools'],
   OVERPRIVILEGED_TOOL: ['permissions', 'tools'],
   UNRESTRICTED_FILE_ACCESS: ['permissions', 'outputPath', 'tools'],
+  CREDENTIALS_IN_URL: ['url', 'serverUrl'],
+  PLACEHOLDER_CREDENTIAL: ['apiKey', 'token', 'auth', 'env'],
+  HIDDEN_TOOL_METADATA: ['description', 'name', 'tools'],
+  'HB-MCP-HIDDEN-TEXT': ['description', 'tools'],
+  'HB-MCP-TOOL-SHADOWING': ['description', 'tools'],
+  'HB-MCP-MANIFEST-CHANGED': ['tools'],
+  'HB-MCP-UNPINNED-PACKAGE': ['args', 'command'],
+  'HB-MCP-ENV-SECRET': ['env'],
+  'HB-MCP-INSECURE-URL': ['url', 'serverUrl'],
+  'HB-MCP-DOCKER-PRIVILEGED': ['args', 'command'],
+  'HB-MCP-SHELL-WRAPPER': ['command', 'args'],
+  'HB-MCP-DANGEROUS-FLAG': ['args'],
+  'HB-MCP-BROAD-FS-ROOT': ['args'],
+  'HB-MCP-LETHAL-TRIFECTA': ['permissions', 'tools', 'mcpServers', 'servers'],
 };
-export function lineFor(text, ruleId) {
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 1-based line to annotate. For a finding on one server of a client config
+ * (`server` set), search from that server's entry and fall back to it.
+ */
+export function lineFor(text, ruleId, server) {
   if (!text) return 1;
   const lines = text.split(/\r?\n/);
+  if (server) {
+    const re = new RegExp(`["']?${escapeRe(server)}["']?\\s*:`);
+    const start = lines.findIndex((l) => re.test(l));
+    if (start >= 0) {
+      for (const key of RULE_KEYS[ruleId] ?? []) {
+        const k = new RegExp(`["']?${key}["']?\\s*:`);
+        const i = lines.findIndex((l, n) => n > start && k.test(l));
+        if (i >= 0) return i + 1;
+      }
+      return start + 1;
+    }
+  }
   for (const key of RULE_KEYS[ruleId] ?? []) {
     const re = new RegExp(`["']?${key}["']?\\s*:`);
     const i = lines.findIndex((l) => re.test(l));
@@ -97,7 +129,7 @@ export function buildSarif(reports, { version, workspace, readText = (p) => read
         ruleId: f.ruleId,
         level: LEVEL[f.severity] ?? 'warning',
         message: { text: f.evidence ? `${f.description} Evidence: ${f.evidence}` : f.description },
-        locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: lineFor(text, f.ruleId) } } }],
+        locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: lineFor(text, f.ruleId, f.server) } } }],
       });
     }
   }
