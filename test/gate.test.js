@@ -26,9 +26,9 @@ test('secure config passes, vulnerable config fails, thresholds apply', async ()
   const v = evaluate([secure, vuln], 'high');
   assert.equal(v.pass, false);
   assert.equal(v.counts.critical, 2);
-  assert.equal(v.counts.high, 6);
+  assert.equal(v.counts.high, 7);
   assert.equal(v.maxScore, 100);
-  assert.equal(v.failing.length, 8);
+  assert.equal(v.failing.length, 9);
   assert.equal(evaluate([vuln], 'critical').failing.length, 2);
   assert.equal(evaluate([vuln], 'never').pass, true);
 });
@@ -59,7 +59,7 @@ test('every scanner rule id has a location hint', async () => {
   const vuln = await scan({ configPath: FIX('vulnerable-config.json') });
   const text = readFileSync(FIX('vulnerable-config.json'), 'utf8');
   for (const f of vuln.findings) assert.ok(lineFor(text, f.ruleId) >= 1, f.ruleId);
-  const unmapped = Object.values(RuleId).filter((id) => id !== 'URL_SCAN_LIMITED' && lineFor('{"x":1}\n"auth": 1\n"url": 1\n"debug": 1\n"cors": 1\n"verboseErrors": 1\n"rateLimit": 1\n"apiKey": 1\n"description": 1\n"outputPath": 1\n"permissions": 1', id) === 1);
+  const unmapped = Object.values(RuleId).filter((id) => id !== 'URL_SCAN_LIMITED' && lineFor('{"x":1}\n"auth": 1\n"url": 1\n"debug": 1\n"cors": 1\n"verboseErrors": 1\n"rateLimit": 1\n"apiKey": 1\n"description": 1\n"outputPath": 1\n"permissions": 1\n"args": 1\n"command": 1\n"env": 1\n"tools": 1', id) === 1);
   assert.deepEqual(unmapped, []);
 });
 
@@ -110,7 +110,7 @@ test('main.js end to end: outputs, SARIF, summary, exit codes', () => {
   assert.match(failed.stdout, /::error file=.*vulnerable-config\.json::\[critical\]/);
   const outputs = readFileSync(out, 'utf8');
   assert.match(outputs, /critical<<ghadelim_[\w-]+\n2\n/);
-  assert.match(outputs, /high<<ghadelim_[\w-]+\n6\n/);
+  assert.match(outputs, /high<<ghadelim_[\w-]+\n7\n/);
   assert.match(outputs, /max-score<<ghadelim_[\w-]+\n100\n/);
   const sarif = JSON.parse(readFileSync(join(dir, 'scan.sarif'), 'utf8'));
   assert.ok(sarif.runs[0].results.length >= 8);
@@ -126,4 +126,19 @@ test('main.js end to end: outputs, SARIF, summary, exit codes', () => {
   const badSev = runAction({ ...env, 'INPUT_FAIL-ON': 'severe' });
   assert.equal(badSev.code, 1);
   assert.match(badSev.stdout, /fail-on must be one of/);
+});
+
+test('client config: per-server findings point at that server', async () => {
+  const cfg = FIX('client-config.json');
+  const report = await scan({ configPath: cfg });
+  assert.equal(report.configType, 'client');
+  const ids = report.findings.map((f) => f.ruleId);
+  for (const id of ['HB-MCP-ENV-SECRET', 'HB-MCP-UNPINNED-PACKAGE', 'HB-MCP-BROAD-FS-ROOT']) assert.ok(ids.includes(id), id);
+  const text = readFileSync(cfg, 'utf8');
+  const lines = text.split(/\r?\n/);
+  const env = report.findings.find((f) => f.ruleId === 'HB-MCP-ENV-SECRET');
+  assert.match(lines[lineFor(text, env.ruleId, env.server) - 1], /"env"/);
+  const root = report.findings.find((f) => f.ruleId === 'HB-MCP-BROAD-FS-ROOT');
+  assert.ok(lineFor(text, root.ruleId, root.server) > lines.findIndex((l) => l.includes('"files"')));
+  assert.ok(!JSON.stringify(buildSarif([{ config: cfg, report }], { version: '1.1.0', workspace: ROOT })).includes('aBcDeFgHiJkLmNoPqRsTu'), 'secret not leaked into SARIF');
 });

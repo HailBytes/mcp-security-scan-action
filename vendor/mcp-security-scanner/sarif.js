@@ -1,4 +1,7 @@
+import { createRequire } from 'module';
 import { Severity } from './types.js';
+const require = createRequire(import.meta.url);
+const pkgVersion = require('../package.json').version;
 /**
  * Map a Severity to a SARIF result level.
  * critical/high → error, medium → warning, low/info → note
@@ -17,6 +20,31 @@ function severityToLevel(severity) {
     }
 }
 /**
+ * Map a Severity to a GitHub Code Scanning `security-severity` score.
+ *
+ * GitHub reads this numeric string (0.0–10.0) from each rule's `properties`
+ * bag to assign the Critical/High/Medium/Low badge in the Security tab and to
+ * drive severity-based alert filtering and branch-protection rules. Without it,
+ * GitHub can only rank by SARIF `level`, so CRITICAL and HIGH (both `error`)
+ * become indistinguishable. The bands follow GitHub's documented thresholds:
+ * 9.0+ → critical, 7.0–8.9 → high, 4.0–6.9 → medium, <4.0 → low.
+ */
+function severityToScore(severity) {
+    switch (severity) {
+        case Severity.CRITICAL:
+            return '9.0';
+        case Severity.HIGH:
+            return '8.0';
+        case Severity.MEDIUM:
+            return '5.0';
+        case Severity.LOW:
+            return '2.0';
+        case Severity.INFO:
+        default:
+            return '0.0';
+    }
+}
+/**
  * Convert a SecurityReport to a minimal SARIF 2.1.0 document.
  *
  * @param report     - The scan report produced by scan().
@@ -32,6 +60,7 @@ export function toSarif(report, configPath) {
                 name: finding.title,
                 shortDescription: { text: finding.title },
                 helpUri: finding.docsUrl,
+                properties: { 'security-severity': severityToScore(finding.severity) },
             });
         }
     }
@@ -39,7 +68,10 @@ export function toSarif(report, configPath) {
         const result = {
             ruleId: finding.ruleId,
             level: severityToLevel(finding.severity),
-            message: { text: finding.description },
+            // Client configs: name the server entry, since every result points at the same file.
+            message: {
+                text: finding.server ? `[server "${finding.server}"] ${finding.description}` : finding.description,
+            },
         };
         if (configPath) {
             result.locations = [
@@ -56,7 +88,7 @@ export function toSarif(report, configPath) {
         tool: {
             driver: {
                 name: '@hailbytes/mcp-security-scanner',
-                version: '0.0.1',
+                version: pkgVersion,
                 rules: Array.from(ruleMap.values()),
             },
         },

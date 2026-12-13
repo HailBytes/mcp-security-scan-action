@@ -9,7 +9,10 @@
     }
   },
   "cors": {
-    "origins": ["https://app.example.com", "https://admin.example.com"]
+    "origins": [
+      "https://app.example.com",
+      "https://admin.example.com"
+    ]
   },
   "verboseErrors": false,
   "debug": false,
@@ -22,12 +25,9 @@
       "name": "read-document",
       "description": "Reads a document from the application data directory and returns its content.",
       "outputPath": "/app/output/documents",
-      "permissions": ["filesystem:read"]
-    },
-    {
-      "name": "fetch-weather",
-      "description": "Fetches current weather data from the weather API for a given city.",
-      "permissions": ["network:weather-api"]
+      "permissions": [
+        "filesystem:read"
+      ]
     }
   ]
 }

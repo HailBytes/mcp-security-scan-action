@@ -1,9 +1,23 @@
 import { RuleId, Severity } from '../types.js';
+import { isLoopbackHost } from './url-utils.js';
+/**
+ * Named secret detectors. Each carries a human-readable `name` so a match can
+ * be reported by *type* rather than by echoing the credential itself.
+ */
 const SECRET_PATTERNS = [
-    /sk-[a-zA-Z0-9]{20,}/i, // OpenAI API key
-    /ghp_[a-zA-Z0-9]{36}/i, // GitHub PAT
-    /AKIA[0-9A-Z]{16}/i, // AWS access key
-    /[Pp]assword\s*[=:]\s*\S{8,}/, // Password assignment
+    { name: 'Anthropic API key', pattern: /sk-ant-[a-zA-Z0-9_-]{20,}/ },
+    { name: 'OpenAI API key', pattern: /sk-[a-zA-Z0-9]{20,}/i },
+    { name: 'GitHub token (classic)', pattern: /ghp_[a-zA-Z0-9]{36}/i },
+    { name: 'GitHub OAuth/server/user/refresh token', pattern: /gh[osur]_[a-zA-Z0-9]{36}/ },
+    { name: 'GitHub fine-grained PAT', pattern: /github_pat_[a-zA-Z0-9_]{60,}/ },
+    { name: 'GitLab personal access token', pattern: /glpat-[a-zA-Z0-9_-]{20,}/ },
+    { name: 'AWS access key ID', pattern: /AKIA[0-9A-Z]{16}/i },
+    { name: 'Google API key', pattern: /AIza[0-9A-Za-z_-]{35}/ },
+    { name: 'Slack token', pattern: /xox[baprs]-[a-zA-Z0-9-]{10,}/ },
+    { name: 'Stripe live secret/restricted key', pattern: /[sr]k_live_[a-zA-Z0-9]{16,}/ },
+    { name: 'npm access token', pattern: /npm_[a-zA-Z0-9]{36}/ },
+    { name: 'PEM private key', pattern: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/ },
+    { name: 'hardcoded password', pattern: /[Pp]assword\s*[=:]\s*\S{8,}/ },
 ];
 export const runtimeRules = [
     {
@@ -12,7 +26,9 @@ export const runtimeRules = [
         title: 'Insecure WebSocket Transport (ws://)',
         check(config) {
             const url = config.transport?.url;
-            if (url && url.startsWith('ws://')) {
+            // ws:// to a loopback host stays on the machine and is not an
+            // eavesdropping risk, so it should not fire a HIGH. See #48.
+            if (url && url.startsWith('ws://') && !isLoopbackHost(url)) {
                 return [
                     {
                         ruleId: RuleId.INSECURE_TRANSPORT,
@@ -83,11 +99,15 @@ export const runtimeRules = [
         title: 'Potential Secret Exposed in Configuration',
         check(config) {
             const rawStrings = config.rawStrings ?? [];
+            // Report matches by *type and length only*. This scanner exists to keep
+            // secrets out of plaintext config, so it must never echo a detected
+            // credential back into its own report (stdout, JSON, SARIF, CI logs),
+            // where it would be re-exposed and potentially stored or indexed.
             const matched = [];
             for (const s of rawStrings) {
-                for (const pattern of SECRET_PATTERNS) {
+                for (const { name, pattern } of SECRET_PATTERNS) {
                     if (pattern.test(s)) {
-                        matched.push(s.length > 60 ? s.slice(0, 57) + '...' : s);
+                        matched.push(`${name} (${s.length} chars, redacted)`);
                         break;
                     }
                 }
@@ -101,7 +121,9 @@ export const runtimeRules = [
                         description: 'The configuration file appears to contain one or more hardcoded secrets ' +
                             '(API keys, tokens, or passwords). Secrets committed to config files can be ' +
                             'extracted by anyone with access to the file.',
-                        evidence: `Matched value(s): ${matched.slice(0, 3).join('; ')}`,
+                        evidence: `Detected ${matched.length} secret(s) — values redacted: ` +
+                            matched.slice(0, 3).join('; ') +
+                            (matched.length > 3 ? `; +${matched.length - 3} more` : ''),
                         remediation: 'Remove secrets from configuration files. Use environment variables, a secrets manager ' +
                             '(e.g., AWS Secrets Manager, HashiCorp Vault), or a .env file excluded from version control.',
                         docsUrl: 'https://hailbytes.com/mcp/docs/rules/EXPOSED_SECRETS',
@@ -120,12 +142,16 @@ export const runtimeRules = [
             for (const tool of config.tools ?? []) {
                 if (!tool.permissions || tool.permissions.length === 0)
                     continue;
-                const perms = tool.permissions;
+                // Normalize for comparison: permission grants are case-insensitive
+                // identifiers. A global `*` or `filesystem:*` grants full filesystem
+                // access; read+write together is equivalent.
+                const perms = tool.permissions.map((p) => p.trim().toLowerCase());
+                const hasGlobalWildcard = perms.includes('*');
                 const hasWildcard = perms.includes('filesystem:*');
                 const hasRead = perms.includes('filesystem:read');
                 const hasWrite = perms.includes('filesystem:write');
-                if (hasWildcard || (hasRead && hasWrite)) {
-                    const evidence = `tool: ${tool.name}, permissions: [${perms.join(', ')}]`;
+                if (hasGlobalWildcard || hasWildcard || (hasRead && hasWrite)) {
+                    const evidence = `tool: ${tool.name}, permissions: [${tool.permissions.join(', ')}]`;
                     findings.push({
                         ruleId: RuleId.UNRESTRICTED_FILE_ACCESS,
                         severity: Severity.HIGH,
